@@ -31,6 +31,9 @@ header{display:flex;align-items:center;justify-content:space-between;min-height:
 .p.b{background:radial-gradient(circle at 35% 30%,#3b4048,#1b1e23);border:2px solid #0b0c0e}
 .p.k::after{content:"";position:absolute;inset:24%;border-radius:50%;border:3px solid var(--sel)}
 .p.w.k::after{border-color:#8a6d1f}
+#levels{display:flex;gap:6px;background:var(--panel);border:1px solid #2c303a;border-radius:10px;padding:4px}
+#levels button{flex:1;border:0;background:transparent;color:var(--muted);padding:9px 6px;border-radius:7px;font-size:14px;font-weight:600;cursor:pointer}
+#levels button.on{background:var(--sel);color:#1b1e24}
 footer{display:flex;gap:10px}
 .btn{flex:1;border:1px solid #333843;background:var(--panel);color:var(--ink);padding:13px;border-radius:10px;font-size:15px;font-weight:600;cursor:pointer}
 .btn:active{background:#242831}
@@ -43,6 +46,7 @@ footer{display:flex;gap:10px}
 #result h2{margin:0 0 6px;font-size:24px}
 #result p{margin:0 0 18px;color:var(--muted);font-size:14px}
 </style>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
 </head>
 <body>
 <div id="app">
@@ -51,6 +55,7 @@ footer{display:flex;gap:10px}
     <div class="title">Shashka</div>
   </header>
   <div id="status"><span id="stext"></span><span class="side" id="count"></span></div>
+  <div id="levels"><button data-l="easy">Oson</button><button data-l="mid">O'rta</button><button data-l="hard">Kuchli</button></div>
   <div id="wrap"><div id="board"></div></div>
   <footer>
     <button class="btn" id="resign">Taslim bo'lish</button>
@@ -223,12 +228,13 @@ function Engine(R){
     return best;
   }
   function shuffled(n){var a=[];for(var i=0;i<n;i++)a.push(i);for(var j=n-1;j>0;j--){var k=Math.floor(Math.random()*(j+1)),t=a[j];a[j]=a[k];a[k]=t;}return a;}
-  function think(arr,color,ms,weak,maxD){
+  function think(arr,color,ms,weak,maxD,rnd){
     var b=Int8Array.from(arr),moves=R.gen(b,color);
     if(moves.length===0)return null;
     if(moves.length===1)return moves[0];
     if(weak&&Math.random()<0.85)return moves[Math.floor(Math.random()*moves.length)];
     if(weak){ms=60;maxD=2;}
+    else if(rnd&&Math.random()<rnd)return moves[Math.floor(Math.random()*moves.length)];
     maxD=maxD||16;
     deadline=Date.now()+ms;aborted=false;nodes=0;tt.clear();
     var order=shuffled(moves.length),best=moves[order[0]];
@@ -257,17 +263,20 @@ function Engine(R){
 (function(){
 "use strict";
 var R=Rules(),E=Engine(R);
-var THINK_MS=1500;
+var LEVELS={easy:{ms:80,maxD:2,rnd:0.45},mid:{ms:350,maxD:5,rnd:0.12},hard:{ms:1500,maxD:16,rnd:0}};
+var LKEY="shashka_level";
+function loadLevel(){try{var v=localStorage.getItem(LKEY);if(v&&LEVELS[v])return v;}catch(e){}return "mid";}
+function saveLevel(v){try{localStorage.setItem(LKEY,v);}catch(e){}}
 var worker=null,wsrc=null;
 try{
   wsrc="var Rules="+Rules.toString()+";var Engine="+Engine.toString()+";var R=Rules(),E=Engine(R);"+
-       "onmessage=function(e){var d=e.data;postMessage({id:d.id,m:E.think(d.b,d.color,d.ms,d.weak)});};";
+       "onmessage=function(e){var d=e.data;postMessage({id:d.id,m:E.think(d.b,d.color,d.ms,d.weak,d.maxD,d.rnd)});};";
   worker=new Worker(URL.createObjectURL(new Blob([wsrc],{type:"text/javascript"})));
 }catch(err){worker=null;}
 
 var $=function(id){return document.getElementById(id);};
 var boardEl=$("board"),squares=[];
-var S={b:null,turn:1,moves:[],prefix:null,over:false,thinking:false,weak:false,last:[],hist:{},quiet:0,req:0};
+var S={level:loadLevel(),b:null,turn:1,moves:[],prefix:null,over:false,thinking:false,weak:false,last:[],hist:{},quiet:0,req:0};
 window.__S=S;
 
 function key(b,t){return Array.prototype.join.call(b,",")+"|"+t;}
@@ -367,7 +376,7 @@ function applyEngine(m){
 }
 function engineMove(){
   S.thinking=true;setStatus();
-  var id=++S.req,t0=Date.now(),arr=Array.prototype.slice.call(S.b);
+  var id=++S.req,t0=Date.now(),arr=Array.prototype.slice.call(S.b),L=LEVELS[S.level];
   function deliver(m){
     if(id!==S.req)return;
     var minDelay=1200+Math.floor(Math.random()*700);var wait=Math.max(0,minDelay-(Date.now()-t0));
@@ -375,10 +384,10 @@ function engineMove(){
   }
   if(worker){
     worker.onmessage=function(e){if(e.data.id===id)deliver(e.data.m);};
-    worker.onerror=function(){worker=null;setTimeout(function(){deliver(E.think(arr,-1,THINK_MS,S.weak));},20);};
-    worker.postMessage({id:id,b:arr,color:-1,ms:THINK_MS,weak:S.weak});
+    worker.onerror=function(){worker=null;setTimeout(function(){deliver(E.think(arr,-1,L.ms,S.weak,L.maxD,L.rnd));},20);};
+    worker.postMessage({id:id,b:arr,color:-1,ms:L.ms,weak:S.weak,maxD:L.maxD,rnd:L.rnd});
   }else{
-    setTimeout(function(){deliver(E.think(arr,-1,THINK_MS,S.weak));},30);
+    setTimeout(function(){deliver(E.think(arr,-1,L.ms,S.weak,L.maxD,L.rnd));},30);
   }
 }
 
@@ -408,8 +417,18 @@ $("logo").addEventListener("pointerdown",function(ev){
   }
 });
 
-buildBoard();newGame();
+function markLevel(){
+  var bs=document.querySelectorAll("#levels button");
+  for(var i=0;i<bs.length;i++)bs[i].classList.toggle("on",bs[i].getAttribute("data-l")===S.level);
+}
+document.getElementById("levels").addEventListener("click",function(ev){
+  var b=ev.target.closest("button");if(!b)return;
+  var l=b.getAttribute("data-l");if(!LEVELS[l]||l===S.level)return;
+  S.level=l;saveLevel(l);markLevel();newGame();
+});
+buildBoard();markLevel();newGame();
 })();
 </script>
+<script>try{var tg=window.Telegram&&window.Telegram.WebApp;if(tg){tg.ready();tg.expand();if(tg.setHeaderColor)tg.setHeaderColor("#14161a");if(tg.setBackgroundColor)tg.setBackgroundColor("#14161a");}}catch(e){}</script>
 </body>
 </html>
